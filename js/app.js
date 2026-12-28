@@ -150,6 +150,45 @@ function loadState() {
     data.goal = null;
   }
 
+  const defNotif = {
+    enabled: true,
+    morning: { enabled: true, time: "08:00" },
+    study: { enabled: true, time: "14:00" },
+    progress: { enabled: true, time: "21:30" },
+    timer: true,
+    achievements: true,
+    sound: true,
+    vibrate: true,
+    createdAt: Date.now()
+  };
+  if (!data.notif || typeof data.notif !== "object") {
+    data.notif = defNotif;
+  } else {
+    data.notif.enabled = data.notif.enabled !== false;
+    ["morning", "study", "progress"].forEach(k => {
+      if (!data.notif[k] || typeof data.notif[k] !== "object") {
+        data.notif[k] = defNotif[k];
+      } else {
+        data.notif[k].enabled = data.notif[k].enabled !== false;
+        if (typeof data.notif[k].time !== "string" || !data.notif[k].time.includes(":")) {
+          data.notif[k].time = defNotif[k].time;
+        }
+      }
+    });
+    data.notif.timer = data.notif.timer !== false;
+    data.notif.achievements = data.notif.achievements !== false;
+    data.notif.sound = data.notif.sound !== false;
+    data.notif.vibrate = data.notif.vibrate !== false;
+    if (typeof data.notif.createdAt !== "number") data.notif.createdAt = Date.now();
+  }
+
+  if (!data.notifLog || typeof data.notifLog !== "object") {
+    data.notifLog = { sent: {}, tzOffset: new Date().getTimezoneOffset() };
+  }
+  if (!data.notifLog.sent || typeof data.notifLog.sent !== "object") {
+    data.notifLog.sent = {};
+  }
+
   return data;
 }
 
@@ -1035,6 +1074,9 @@ document.addEventListener("change", ev => {
     log(ds.chk).d = t.checked;
     save();
     renderAll();
+    if (t.checked) {
+      checkAchievements();
+    }
   } else if (t.id === "mSel" || t.id === "ySel") {
     mon = new Date(+$("#ySel").value, +$("#mSel").value, 1);
     renderCal();
@@ -1284,6 +1326,7 @@ function startTimer() {
   }
 
   updateTimerUI();
+  scheduleSwTimerNotification(timerTargetTimestamp);
 
   if (timerInterval) clearInterval(timerInterval);
   timerInterval = setInterval(() => {
@@ -1292,27 +1335,49 @@ function startTimer() {
     updateTimerUI();
 
     if (diff <= 0) {
-      clearInterval(timerInterval);
-      timerInterval = null;
-      timerRunning = false;
-
-      playTimerChime();
-      if (card) card.classList.remove("is-paused");
-      if (toggleBtn) {
-        toggleBtn.textContent = "Start";
-        toggleBtn.classList.remove("running");
-      }
-      if (badge) {
-        badge.textContent = "Done";
-        badge.className = "timer-badge active";
-      }
-      if (alertEl) {
-        alertEl.classList.remove("hide");
-        setTimeout(() => alertEl.classList.add("hide"), 6000);
-      }
-      document.title = "(Done) Your Goal Tracker";
+      finishTimerSession();
     }
   }, 250);
+}
+
+function finishTimerSession() {
+  if (timerInterval) {
+    clearInterval(timerInterval);
+    timerInterval = null;
+  }
+  timerRunning = false;
+
+  const card = $("#focusTimerCard");
+  const toggleBtn = $("#timerToggleBtn");
+  const badge = $("#timerBadge");
+  const alertEl = $("#timerAlert");
+
+  if (S.notif && S.notif.sound) playTimerChime();
+  if (card) card.classList.remove("is-paused");
+  if (toggleBtn) {
+    toggleBtn.textContent = "Start";
+    toggleBtn.classList.remove("running");
+  }
+  if (badge) {
+    badge.textContent = "Done";
+    badge.className = "timer-badge active";
+  }
+  if (alertEl) {
+    alertEl.classList.remove("hide");
+    setTimeout(() => alertEl.classList.add("hide"), 6000);
+  }
+  document.title = "(Done) Your Goal Tracker";
+
+  if (S.notif && S.notif.enabled && S.notif.timer && timerTargetTimestamp) {
+    const msg = buildDynamicSummary("timer");
+    dispatchNotification({
+      title: "Focus Timer Complete!",
+      body: msg,
+      tag: "timer-" + timerTargetTimestamp,
+      sound: S.notif.sound,
+      vibrate: S.notif.vibrate
+    });
+  }
 }
 
 function pauseTimer() {
@@ -1322,6 +1387,7 @@ function pauseTimer() {
     clearInterval(timerInterval);
     timerInterval = null;
   }
+  cancelSwTimerNotification();
   const card = $("#focusTimerCard");
   if (card) card.classList.add("is-paused");
 
@@ -1352,6 +1418,7 @@ function resetTimer() {
     timerInterval = null;
   }
   timerRunning = false;
+  cancelSwTimerNotification();
   timerRemainingSeconds = timerConfiguredSeconds;
 
   const card = $("#focusTimerCard");
@@ -1611,8 +1678,13 @@ function setupShortcuts() {
 
     // Escape closes modals/popovers or blurs active input
     if (ev.key === "Escape") {
+      const nModal = $("#notifModal");
       const gModal = $("#goalModal");
       const tPop = $("#timerPopover");
+      if (nModal && !nModal.classList.contains("hide")) {
+        closeNotifModal();
+        return;
+      }
       if (gModal && !gModal.classList.contains("hide")) {
         closeGoalModal();
         return;
@@ -1682,9 +1754,505 @@ function setupShortcuts() {
   });
 }
 
+// ==========================================
+// NOTIFICATION SYSTEM: Reminders, Timer, Achievements & 56+ Quotes
+// ==========================================
+const MOTIVATION_QUOTES = [
+  "Every hour of focused learning brings you closer!",
+  "Small daily steps build extraordinary results over time.",
+  "Discipline is choosing what you want most over what you want now.",
+  "One completed task today beats ten planned for tomorrow.",
+  "Consistency turns difficult subjects into second nature.",
+  "Stay patient, trust your routine, and keep showing up.",
+  "Deep focus for just 25 minutes can change the direction of your day.",
+  "Your future self will thank you for the effort you put in right now.",
+  "Progress is progress, no matter how small the percentage.",
+  "Show up even on low-energy days; momentum loves persistence.",
+  "You do not have to finish everything at once—just start the next block.",
+  "Mastery is built in quiet, focused study sessions.",
+  "Protect your study blocks like important appointments.",
+  "Turn goals into daily habits, and results will follow naturally.",
+  "Focus on the process today; the milestone will take care of itself.",
+  "Clarity comes from action, not overthinking.",
+  "Great careers are built one lecture, one problem, and one day at a time.",
+  "Keep your eyes on the target and your hands on the work.",
+  "A calm mind and a clear schedule are an unstoppable combination.",
+  "Hard topics feel easy once you spend honest time with them.",
+  "Even 1% better today compounds into massive growth this semester.",
+  "Finish what you started this session—you are closer than you think.",
+  "Strong routines remove guesswork and save your willpower.",
+  "Learning something new today puts you ahead of yesterday.",
+  "Do not break the chain—keep your streak alive today!",
+  "Rest when scheduled, focus when scheduled, and guilt disappears.",
+  "Your potential grows every time you push through a tough problem.",
+  "Believe in your preparation and let your daily work speak.",
+  "One solid hour of practice is worth five hours of passive scrolling.",
+  "Keep building—every note and exercise adds another brick.",
+  "Success is the sum of small efforts repeated day in and day out.",
+  "Take a deep breath, open your notes, and win this hour.",
+  "You are capable of mastering complex skills—stay steady.",
+  "Champions are made in ordinary afternoons when nobody is watching.",
+  "Make today count toward the goal you set for yourself.",
+  "Knowledge compounds silently; keep investing in yourself.",
+  "Stay curious, ask questions, and practice until it clicks.",
+  "You have survived 100% of your toughest study days so far.",
+  "Let your daily routine carry you smoothly toward your target.",
+  "Start now—momentum builds the moment you begin.",
+  "Be proud of every checkmark you earn today.",
+  "Quality focus beats long, distracted hours every single time.",
+  "Your dedication today is writing your success story.",
+  "Keep going—your breakthrough is often right after the hardest part.",
+  // Cute Panda-themed encouragement
+  "Even a sleepy bamboo panda takes one steady step at a time—you've got this!",
+  "Your study panda is cheering you on from the bamboo forest!",
+  "Stay as calm and focused as a panda enjoying fresh bamboo today.",
+  "Little panda reminder: steady paws finish big goals!",
+  "Take a bamboo breath, smile, and conquer your next task!",
+  "Your panda buddy believes in your streak—keep the chain glowing!",
+  "Panda wisdom: work with calm focus, then enjoy your well-earned rest.",
+  "The forest panda says: one focused session now makes tonight peaceful!",
+  "Keep munching through your to-do list like a happy panda with bamboo!",
+  "Your panda friend is proud of every single task you check off today.",
+  "Quiet like a bamboo grove, sharp like a focused mind—panda power!",
+  "Remember: even pandas rest on schedule so they can shine tomorrow!"
+];
+
+let lastQuoteIdx = -1;
+function pickMotivationQuote() {
+  let idx = Math.floor(Math.random() * MOTIVATION_QUOTES.length);
+  if (idx === lastQuoteIdx) idx = (idx + 1) % MOTIVATION_QUOTES.length;
+  lastQuoteIdx = idx;
+  return MOTIVATION_QUOTES[idx];
+}
+
+function buildDynamicSummary(kind) {
+  const curToday = getToday();
+  const s = stats(curToday);
+  const pending = Math.max(0, s.total - s.done);
+  const st = streaks();
+  const quote = pickMotivationQuote();
+
+  let goalPart = "";
+  if (S.goal && S.goal.title) {
+    const remDays = diffDaysYmd(curToday, S.goal.targetDate);
+    if (remDays > 0) {
+      goalPart = `Your goal is ${S.goal.title}. ${remDays} day${remDays === 1 ? "" : "s"} left! `;
+    } else if (remDays === 0) {
+      goalPart = `Today is your target day for ${S.goal.title}! `;
+    } else {
+      goalPart = `Your goal is ${S.goal.title}. `;
+    }
+  }
+
+  if (kind === "morning") {
+    return `${goalPart}You have ${s.total} tasks planned today. ${quote}`;
+  }
+  if (kind === "study") {
+    return `${goalPart}${pending} task${pending === 1 ? "" : "s"} pending (${s.pct}% done). ${quote}`;
+  }
+  if (kind === "progress") {
+    return `${goalPart}Today's progress: ${s.pct}% (${s.done}/${s.total} tasks, ${pending} pending). ${quote}`;
+  }
+  if (kind === "allDone") {
+    return `${goalPart}100% complete (${s.done}/${s.total} tasks)! Streak: ${st.cur} day${st.cur === 1 ? "" : "s"}. ${quote}`;
+  }
+  if (kind === "streak") {
+    return `${goalPart}${st.cur}-day productive streak achieved! ${quote}`;
+  }
+  if (kind === "timer") {
+    return `${goalPart}Session finished! (${s.pct}% daily progress). ${quote}`;
+  }
+  return `${goalPart}${s.pct}% done today (${pending} pending). ${quote}`;
+}
+
+let toastTimer = null;
+function showInAppToast(text) {
+  let toast = $("#notifToast");
+  if (!toast && document.body && document.createElement) {
+    toast = document.createElement("div");
+    toast.id = "notifToast";
+    toast.className = "notif-toast";
+    document.body.appendChild(toast);
+  }
+  if (!toast) return;
+  toast.textContent = text;
+  toast.classList.remove("hide");
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    if (toast) toast.classList.add("hide");
+  }, 4500);
+}
+
+function postToServiceWorker(msg) {
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
+  if (navigator.serviceWorker.controller) {
+    navigator.serviceWorker.controller.postMessage(msg);
+  } else if (navigator.serviceWorker.ready) {
+    navigator.serviceWorker.ready.then(reg => {
+      if (reg && reg.active) reg.active.postMessage(msg);
+    }).catch(() => {});
+  }
+}
+
+function scheduleSwTimerNotification(targetTimestamp) {
+  if (!S.notif || !S.notif.enabled || !S.notif.timer) return;
+  postToServiceWorker({
+    type: "SCHEDULE_TIMER_NOTIFICATION",
+    targetTimestamp,
+    title: "Focus Timer Complete!",
+    body: buildDynamicSummary("timer"),
+    sound: S.notif.sound,
+    vibrate: S.notif.vibrate
+  });
+}
+
+function cancelSwTimerNotification() {
+  postToServiceWorker({ type: "CANCEL_TIMER_NOTIFICATION" });
+}
+
+function pruneOldNotifLogs() {
+  if (!S.notifLog || !S.notifLog.sent) return;
+  const cutoff = addDaysToYmd(getToday(), -30);
+  Object.keys(S.notifLog.sent).forEach(k => {
+    const m = k.match(/(\d{4}-\d{2}-\d{2})$/);
+    if (m && m[1] < cutoff) {
+      delete S.notifLog.sent[k];
+    }
+  });
+}
+
+function dispatchNotification(payload, forceTest = false) {
+  if (!payload || !payload.title) return false;
+  if (!forceTest && (!S.notif || !S.notif.enabled)) return false;
+
+  const tag = payload.tag || ("ygt-" + Date.now());
+  if (!forceTest && S.notifLog && S.notifLog.sent && S.notifLog.sent[tag]) {
+    return false; // Deduplicated
+  }
+
+  if (!forceTest && S.notifLog && S.notifLog.sent) {
+    S.notifLog.sent[tag] = true;
+    pruneOldNotifLogs();
+    save();
+  }
+
+  if (payload.sound !== false && typeof document !== "undefined" && document.visibilityState !== "hidden") {
+    playTimerChime();
+  }
+  if (payload.vibrate !== false && typeof navigator !== "undefined" && navigator.vibrate) {
+    try { navigator.vibrate([200, 100, 200]); } catch (e) {}
+  }
+
+  showInAppToast(`${payload.title} — ${payload.body}`);
+
+  if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+    if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+      postToServiceWorker({ type: "SHOW_NOTIFICATION", payload });
+    } else {
+      try {
+        new Notification(payload.title, {
+          body: payload.body,
+          icon: "./assets/icon-192.png",
+          tag,
+          silent: payload.sound === false
+        });
+      } catch (e) {}
+    }
+  }
+  return true;
+}
+
+function checkAchievements() {
+  if (!S.notif || !S.notif.enabled || !S.notif.achievements) return;
+  const curToday = getToday();
+  const s = stats(curToday);
+  const st = streaks();
+
+  if (s.total > 0 && s.done === s.total) {
+    dispatchNotification({
+      title: "All Daily Tasks Completed!",
+      body: buildDynamicSummary("allDone"),
+      tag: `allDone_${curToday}`,
+      sound: S.notif.sound,
+      vibrate: S.notif.vibrate
+    });
+  }
+
+  const milestones = [1, 3, 5, 7, 14, 21, 30];
+  if (st.cur >= 1 && (milestones.includes(st.cur) || st.cur % 10 === 0)) {
+    dispatchNotification({
+      title: `${st.cur}-Day Study Streak!`,
+      body: buildDynamicSummary("streak"),
+      tag: `streak_${st.cur}_${curToday}`,
+      sound: S.notif.sound,
+      vibrate: S.notif.vibrate
+    });
+  }
+}
+
+function checkDailyReminders() {
+  if (!S.notif || !S.notif.enabled) return;
+
+  const now = new Date();
+  const tzOffset = now.getTimezoneOffset();
+  if (S.notifLog.tzOffset !== tzOffset) {
+    S.notifLog.tzOffset = tzOffset;
+    save();
+  }
+
+  const curToday = getToday();
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+
+  const slots = [
+    { key: "morning", title: "Morning Motivation", cfg: S.notif.morning },
+    { key: "study", title: "Study Reminder", cfg: S.notif.study },
+    { key: "progress", title: "Daily Progress Check-In", cfg: S.notif.progress }
+  ];
+
+  slots.forEach(slot => {
+    if (!slot.cfg || !slot.cfg.enabled) return;
+    const targetMin = tmin(slot.cfg.time);
+    const logTag = `${slot.key}_${curToday}`;
+    if (S.notifLog.sent[logTag]) return;
+
+    // Build today's scheduled timestamp in local timezone
+    const [hh, mm] = slot.cfg.time.split(":").map(Number);
+    const scheduledTs = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hh || 0, mm || 0, 0).getTime();
+
+    // Prevent firing past-due reminders from before the user enabled notifications
+    if ((S.notif.createdAt || 0) > scheduledTs) return;
+
+    if (nowMin >= targetMin) {
+      dispatchNotification({
+        title: slot.title,
+        body: buildDynamicSummary(slot.key),
+        tag: logTag,
+        sound: S.notif.sound,
+        vibrate: S.notif.vibrate
+      });
+    }
+  });
+}
+
+function renderNotifModal() {
+  const body = $("#notifModalBody");
+  if (!body) return;
+
+  const perm = typeof Notification !== "undefined" ? Notification.permission : "unsupported";
+  let permText = "Browser notifications supported";
+  let permBtn = "";
+  if (perm === "granted") {
+    permText = "Permission: Granted";
+  } else if (perm === "denied") {
+    permText = "Permission: Blocked in browser settings";
+  } else if (perm === "default") {
+    permText = "Permission: Not enabled yet";
+    permBtn = `<button class="btn p" id="notifGrantBtn">Enable Permission</button>`;
+  } else {
+    permText = "In-app alerts active (system notifications unavailable)";
+  }
+
+  const n = S.notif;
+  body.innerHTML = `
+    <div class="notif-section">
+      <div class="notif-perm-bar">
+        <span class="notif-perm-text">${esc(permText)}</span>
+        ${permBtn}
+      </div>
+
+      <div class="notif-row">
+        <div class="notif-row-left">
+          <span class="notif-label">Enable Notifications</span>
+          <span class="notif-sub">Master switch for all reminders and alerts</span>
+        </div>
+        <label class="notif-switch">
+          <input type="checkbox" id="notifMasterChk" ${n.enabled ? "checked" : ""}>
+          <span class="notif-slider"></span>
+        </label>
+      </div>
+
+      <div class="notif-row">
+        <div class="notif-row-left">
+          <span class="notif-label">Morning Motivation</span>
+          <span class="notif-sub">Goal countdown &amp; daily quote</span>
+        </div>
+        <div class="notif-row-right">
+          <input type="time" class="notif-time-input" id="notifMorningTime" value="${esc(n.morning.time)}">
+          <label class="notif-switch">
+            <input type="checkbox" id="notifMorningChk" ${n.morning.enabled ? "checked" : ""}>
+            <span class="notif-slider"></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="notif-row">
+        <div class="notif-row-left">
+          <span class="notif-label">Study Reminder</span>
+          <span class="notif-sub">Pending tasks &amp; focus nudge</span>
+        </div>
+        <div class="notif-row-right">
+          <input type="time" class="notif-time-input" id="notifStudyTime" value="${esc(n.study.time)}">
+          <label class="notif-switch">
+            <input type="checkbox" id="notifStudyChk" ${n.study.enabled ? "checked" : ""}>
+            <span class="notif-slider"></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="notif-row">
+        <div class="notif-row-left">
+          <span class="notif-label">Daily Progress Reminder</span>
+          <span class="notif-sub">Evening completion &amp; streak check</span>
+        </div>
+        <div class="notif-row-right">
+          <input type="time" class="notif-time-input" id="notifProgressTime" value="${esc(n.progress.time)}">
+          <label class="notif-switch">
+            <input type="checkbox" id="notifProgressChk" ${n.progress.enabled ? "checked" : ""}>
+            <span class="notif-slider"></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="notif-row">
+        <div class="notif-row-left">
+          <span class="notif-label">Focus Timer Alerts</span>
+          <span class="notif-sub">Notify immediately when timer finishes</span>
+        </div>
+        <label class="notif-switch">
+          <input type="checkbox" id="notifTimerChk" ${n.timer ? "checked" : ""}>
+          <span class="notif-slider"></span>
+        </label>
+      </div>
+
+      <div class="notif-row">
+        <div class="notif-row-left">
+          <span class="notif-label">Achievements &amp; Streaks</span>
+          <span class="notif-sub">Celebrate 100% days &amp; streak milestones</span>
+        </div>
+        <label class="notif-switch">
+          <input type="checkbox" id="notifAchChk" ${n.achievements ? "checked" : ""}>
+          <span class="notif-slider"></span>
+        </label>
+      </div>
+
+      <div class="notif-row">
+        <div class="notif-row-left">
+          <span class="notif-label">Sound &amp; Vibration</span>
+          <span class="notif-sub">Audio chime and tactile buzz</span>
+        </div>
+        <div class="notif-row-right">
+          <label class="notif-switch" title="Sound">
+            <input type="checkbox" id="notifSoundChk" ${n.sound ? "checked" : ""}>
+            <span class="notif-slider"></span>
+          </label>
+          <label class="notif-switch" title="Vibration">
+            <input type="checkbox" id="notifVibChk" ${n.vibrate ? "checked" : ""}>
+            <span class="notif-slider"></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="notif-actions">
+        <button class="btn p" id="notifTestBtn" style="flex:1;">Send Test Notification</button>
+      </div>
+    </div>
+  `;
+
+  const grantBtn = $("#notifGrantBtn");
+  if (grantBtn && typeof Notification !== "undefined") {
+    grantBtn.addEventListener("click", () => {
+      Notification.requestPermission().then(() => renderNotifModal()).catch(() => {});
+    });
+  }
+
+  const bindChk = (sel, fn) => {
+    const el = $(sel);
+    if (el) el.addEventListener("change", () => { fn(el.checked); save(); });
+  };
+  const bindTime = (sel, obj) => {
+    const el = $(sel);
+    if (el) el.addEventListener("change", () => { if (el.value) { obj.time = el.value; save(); } });
+  };
+
+  bindChk("#notifMasterChk", v => { S.notif.enabled = v; });
+  bindChk("#notifMorningChk", v => { S.notif.morning.enabled = v; });
+  bindChk("#notifStudyChk", v => { S.notif.study.enabled = v; });
+  bindChk("#notifProgressChk", v => { S.notif.progress.enabled = v; });
+  bindChk("#notifTimerChk", v => { S.notif.timer = v; });
+  bindChk("#notifAchChk", v => { S.notif.achievements = v; });
+  bindChk("#notifSoundChk", v => { S.notif.sound = v; });
+  bindChk("#notifVibChk", v => { S.notif.vibrate = v; });
+
+  bindTime("#notifMorningTime", S.notif.morning);
+  bindTime("#notifStudyTime", S.notif.study);
+  bindTime("#notifProgressTime", S.notif.progress);
+
+  const testBtn = $("#notifTestBtn");
+  if (testBtn) {
+    testBtn.addEventListener("click", () => {
+      const sendTest = () => {
+        dispatchNotification({
+          title: "Your Goal Tracker — Test Alert",
+          body: buildDynamicSummary("test"),
+          tag: "test-" + Date.now(),
+          sound: S.notif.sound,
+          vibrate: S.notif.vibrate
+        }, true);
+      };
+      if (typeof Notification !== "undefined" && Notification.permission === "default") {
+        Notification.requestPermission().then(() => { renderNotifModal(); sendTest(); }).catch(sendTest);
+      } else {
+        sendTest();
+      }
+    });
+  }
+}
+
+function openNotifModal() {
+  renderNotifModal();
+  const modal = $("#notifModal");
+  if (modal) modal.classList.remove("hide");
+}
+
+function closeNotifModal() {
+  const modal = $("#notifModal");
+  if (modal) modal.classList.add("hide");
+}
+
+function setupNotifications() {
+  const btn = $("#notifBtn");
+  const closeBtn = $("#notifModalCloseBtn");
+  const modal = $("#notifModal");
+  if (btn) btn.addEventListener("click", openNotifModal);
+  if (closeBtn) closeBtn.addEventListener("click", closeNotifModal);
+  if (modal) {
+    modal.addEventListener("click", ev => {
+      if (ev.target === modal) closeNotifModal();
+    });
+  }
+
+  checkDailyReminders();
+  setInterval(checkDailyReminders, 15000);
+
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") {
+        if (timerRunning && timerTargetTimestamp && Date.now() >= timerTargetTimestamp) {
+          timerRemainingSeconds = 0;
+          updateTimerUI();
+          finishTimerSession();
+        }
+        checkDailyReminders();
+      }
+    });
+  }
+  window.addEventListener("focus", checkDailyReminders);
+}
+
 // Initialize
 setupTimer();
 setupShortcuts();
+setupNotifications();
 renderAll();
 
 // Register offline PWA service worker

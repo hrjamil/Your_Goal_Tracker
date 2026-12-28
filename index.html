@@ -240,6 +240,10 @@
         </div>
       </div>
 
+      <button class="btn" id="notifBtn" title="Notification Settings">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
+        Alerts
+      </button>
       <button class="btn" id="shortcutsBtn" title="Keyboard Shortcuts (?)">⌨️ Shortcuts</button>
       <button class="btn" data-a="theme" id="themeBtn">🌓 Theme</button>
     </div>
@@ -353,6 +357,20 @@
       <button class="btn modal-close-btn" id="goalModalCloseBtn" aria-label="Close dialog">✕</button>
     </div>
     <div class="modal-body" id="goalModalBody"></div>
+  </div>
+</div>
+
+<!-- Notification Settings Modal -->
+<div class="modal-overlay hide" id="notifModal" role="dialog" aria-modal="true" aria-labelledby="notifModalTitle">
+  <div class="modal-card notif-modal-card">
+    <div class="modal-header">
+      <div style="display:flex; align-items:center; gap:8px;">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
+        <h3 id="notifModalTitle" style="margin:0; font-size:16px; font-weight:700;">Notification Settings</h3>
+      </div>
+      <button class="btn modal-close-btn" id="notifModalCloseBtn" aria-label="Close dialog">✕</button>
+    </div>
+    <div class="modal-body" id="notifModalBody"></div>
   </div>
 </div>
 
