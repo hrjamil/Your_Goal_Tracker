@@ -790,6 +790,10 @@ function updateThemeUI() {
   const isDark = current === "dark";
   const btn = $("#themeBtn");
   if (btn) btn.innerHTML = isDark ? "☀️ Light mode" : "🌙 Dark mode";
+  const metaTheme = $("#themeColorMeta") || document.querySelector('meta[name="theme-color"]');
+  if (metaTheme && metaTheme.setAttribute) {
+    metaTheme.setAttribute("content", isDark ? "#070d14" : "#d8e4c8");
+  }
 }
 
 function applyTheme(theme) {

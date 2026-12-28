@@ -94,6 +94,8 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   min-height: 100vh;
+  min-height: 100dvh;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
   position: relative;
   overflow-x: hidden;
 }
@@ -136,13 +138,19 @@ header {
   width: 44px;
   height: 44px;
   border-radius: 12px;
-  background: linear-gradient(135deg, #4f46e5, #06b6d4);
+  overflow: hidden;
   display: grid;
   place-items: center;
-  color: #ffffff;
-  font-weight: 800;
-  font-size: 22px;
-  box-shadow: 0 4px 16px rgba(79, 70, 229, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.18);
+  flex-shrink: 0;
+}
+
+.brand-icon-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 h1 {
@@ -2162,8 +2170,18 @@ kbd {
 
   .top-timer-main {
     width: 100%;
+    flex-wrap: nowrap;
     justify-content: space-between;
-    gap: 6px;
+    gap: 5px;
+  }
+
+  .top-timer-display {
+    font-size: 14px;
+  }
+
+  .top-timer-btn {
+    padding: 5px 8px;
+    font-size: 11.5px;
   }
 
   .timer-popover {
