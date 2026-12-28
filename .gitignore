@@ -16,3 +16,11 @@ Thumbs.db
 
 # Unrelated workspace files
 pandas_tutorial.ipynb
+
+# Capacitor / Node build outputs
+node_modules/
+www/
+android/.gradle/
+android/app/build/
+android/build/
+android/local.properties

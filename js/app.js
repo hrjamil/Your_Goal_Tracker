@@ -842,6 +842,7 @@ function applyTheme(theme) {
     document.documentElement.dataset.theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   }
   updateThemeUI();
+  syncNativeWidget();
 }
 
 function autoExpandNote(el) {
@@ -2249,11 +2250,74 @@ function setupNotifications() {
   window.addEventListener("focus", checkDailyReminders);
 }
 
+// ==========================================
+// NATIVE ANDROID WIDGET BRIDGE (Capacitor)
+// ==========================================
+function getWidgetBridge() {
+  if (typeof window === "undefined") return null;
+  const cap = window.Capacitor;
+  if (!cap || !cap.Plugins || !cap.Plugins.WidgetBridge) return null;
+  return cap.Plugins.WidgetBridge;
+}
+
+function syncNativeWidget() {
+  const bridge = getWidgetBridge();
+  if (!bridge || typeof bridge.syncWidgetData !== "function") return;
+  try {
+    const todayKey = getToday();
+    const theme = document.documentElement.dataset.theme || "light";
+    const payload = JSON.stringify({
+      todayKey,
+      todayRows: rowsFor(todayKey),
+      tpl: S.tpl,
+      days: S.days,
+      logs: S.logs,
+      goal: S.goal,
+      theme
+    });
+    bridge.syncWidgetData({ payload, theme }).catch(() => {});
+  } catch (e) {}
+}
+
+function handleWidgetLaunchSection() {
+  const bridge = getWidgetBridge();
+  if (!bridge || typeof bridge.getLaunchSection !== "function") return;
+  bridge.getLaunchSection().then(res => {
+    const section = res && res.section ? res.section : "";
+    if (!section) return;
+    if (section === "goal") {
+      tab = "day";
+      renderAll();
+      openGoalModal();
+    } else if (section === "routine") {
+      tab = "day";
+      sel = getToday();
+      const d = pd(sel);
+      wkStart = startOf(d);
+      mon = new Date(d.getFullYear(), d.getMonth(), 1);
+      renderAll();
+      const tbl = $("#tbl");
+      if (tbl && tbl.scrollIntoView) tbl.scrollIntoView({ behavior: "smooth", block: "start" });
+    } else if (section === "home") {
+      tab = "day";
+      renderAll();
+    }
+  }).catch(() => {});
+}
+
 // Initialize
 setupTimer();
 setupShortcuts();
 setupNotifications();
 renderAll();
+handleWidgetLaunchSection();
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      handleWidgetLaunchSection();
+    }
+  });
+}
 
 // Register offline PWA service worker
 if (typeof navigator !== "undefined" && "serviceWorker" in navigator &&
