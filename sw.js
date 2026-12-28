@@ -1,4 +1,4 @@
-const CACHE_NAME = "your-goal-tracker-v3";
+const CACHE_NAME = "your-goal-tracker-v4";
 const APP_SHELL = [
   "./",
   "./index.html",

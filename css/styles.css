@@ -1601,6 +1601,11 @@ kbd {
   z-index: 0;
   overflow: hidden;
   user-select: none;
+  background-color: var(--bg);
+  background-image: var(--bg-overlay), var(--bg-image);
+  background-position: center center;
+  background-repeat: no-repeat;
+  background-size: cover;
 }
 
 .panda-character-container {
