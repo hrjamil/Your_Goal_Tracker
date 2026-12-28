@@ -1,15 +1,14 @@
 // ==========================================
-// AI/ML Routine Tracker - Core Application JS
-// Apna College · 5-Month Job-Ready Plan
+// Your Goal Tracker - Core Application JS
+// Universal Varsity Student Routine & Goal Tracker
 // ==========================================
 
 // Category color and label mapping
 const CATS = {
   study: ["Study", "#3b82f6"],
+  cls: ["Classes", "#ef4444"],
   practice: ["Practice", "#14b8a6"],
-  dsa: ["DSA", "#8b5cf6"],
-  de: ["Data Engineering", "#ef4444"],
-  lang: ["Language", "#84cc16"],
+  assignment: ["Assignment", "#8b5cf6"],
   rest: ["Rest", "#22c55e"],
   meal: ["Meal", "#f97316"],
   care: ["Care", "#94a3b8"],
@@ -29,103 +28,48 @@ const mk = (p, a) => a.map((x, i) => ({
   c: x[3]
 }));
 
-// Default routines (Updated with VU-SICIP class schedule)
+// Default routines for university / varsity students
 const DEF = () => ({
-  sat: mk("sat", [
-    ["08:30", "09:00", "Wake up, water, light stretch", "care"],
-    ["09:00", "09:30", "Shower", "care"],
-    ["09:30", "10:00", "Get ready / travel to class", "extra"],
-    ["10:00", "13:00", "Data Engineering class", "de"],
-    ["13:00", "13:40", "Lunch", "meal"],
-    ["13:40", "14:00", "Short rest", "rest"],
-    ["14:00", "16:00", "Data Engineering class", "de"],
-    ["16:00", "18:00", "Language class", "lang"],
-    ["18:00", "19:00", "Extra (Travel back, get ready)", "extra"],
-    ["19:00", "21:30", "Outside", "friends"],
-    ["21:30", "22:10", "Dinner", "meal"],
-    ["22:10", "23:10", "Extra (Relax, Others work)", "extra"],
-    ["23:10", "01:10", "Study 3 (Deep focus): Review today's classes + practice", "practice"],
-    ["01:10", "01:25", "Short break", "rest"],
-    ["01:25", "02:30", "DSA: Learn a topic and solve problems", "dsa"],
-    ["02:30", "03:00", "Phone time", "phone"],
-    ["03:00", "10:00", "Sleep", "sleep"]
-  ]),
-  smw: mk("smw", [
-    ["10:00", "10:30", "Wake up, water, light stretch", "care"],
-    ["10:30", "11:00", "Shower", "care"],
-    ["11:00", "12:00", "Study 1: New recorded lecture (Theory)", "study"],
-    ["12:00", "13:30", "Practice: Exercises based on today's lecture", "practice"],
-    ["13:30", "14:00", "Break / Walk", "rest"],
-    ["14:00", "14:40", "Lunch", "meal"],
-    ["14:40", "15:10", "Nap (Noon dip)", "rest"],
-    ["15:10", "16:30", "Study 2 (light): Practice, Notes, Rewatch, Assignments", "study"],
-    ["16:30", "17:00", "Break / Get ready for class", "rest"],
-    ["17:00", "19:00", "Data Engineering class", "de"],
-    ["19:00", "21:00", "Language class", "lang"],
+  wk: mk("wk", [
+    ["07:30", "08:00", "Wake up, water, light stretch", "care"],
+    ["08:00", "08:30", "Shower & freshen up", "care"],
+    ["08:30", "09:00", "Breakfast & get ready", "meal"],
+    ["09:00", "09:30", "Commute / prepare for class", "extra"],
+    ["09:30", "13:00", "Morning university lectures / classes", "cls"],
+    ["13:00", "14:00", "Lunch & midday break", "meal"],
+    ["14:00", "16:00", "Afternoon classes / lab session", "cls"],
+    ["16:00", "16:30", "Short rest / snack", "rest"],
+    ["16:30", "18:00", "Self-study: review today's lecture notes", "study"],
+    ["18:00", "19:30", "Assignments, problem sets & lab prep", "assignment"],
+    ["19:30", "21:00", "Clubs, exercise, or friends", "friends"],
     ["21:00", "21:40", "Dinner", "meal"],
-    ["21:40", "22:40", "Extra (Relax, Others work)", "extra"],
-    ["22:40", "23:40", "DSA: Learn a topic and solve problems", "dsa"],
-    ["23:40", "01:40", "Study 3 (Deep focus): Review class notes + practice and projects", "practice"],
-    ["01:40", "01:55", "Short break", "rest"],
-    ["01:55", "02:30", "Revision and hard problems", "practice"],
-    ["02:30", "03:00", "Phone time", "phone"],
-    ["03:00", "10:00", "Sleep", "sleep"]
+    ["21:40", "23:00", "Exam prep & skill building", "practice"],
+    ["23:00", "23:30", "Plan tomorrow & phone time", "phone"],
+    ["23:30", "07:30", "Sleep", "sleep"]
   ]),
-  tue: mk("tue", [
-    ["10:00", "10:30", "Wake up, water, light stretch", "care"],
-    ["10:30", "11:00", "Shower", "care"],
-    ["11:00", "12:00", "Study 1: New recorded lecture (Theory)", "study"],
-    ["12:00", "13:30", "Practice: Exercises based on today's lecture", "practice"],
-    ["13:30", "14:00", "Break / Walk", "rest"],
-    ["14:00", "14:40", "Lunch", "meal"],
-    ["14:40", "15:10", "Nap (Noon dip)", "rest"],
-    ["15:10", "16:30", "Study 2 (light): Practice, Notes, Rewatch, Assignments", "study"],
-    ["16:30", "17:00", "Break (Tea, music, no screens)", "rest"],
-    ["17:00", "18:00", "DSA: Learn a topic and solve problems", "dsa"],
-    ["18:00", "19:00", "Extra (Get ready, travel, workout)", "extra"],
-    ["19:00", "21:30", "Outside", "friends"],
-    ["21:30", "22:10", "Dinner", "meal"],
-    ["22:10", "23:10", "Extra (Relax, Others work)", "extra"],
-    ["23:10", "01:10", "Study 3 (Deep focus): Practice and projects", "practice"],
-    ["01:10", "01:25", "Short break", "rest"],
-    ["01:25", "02:30", "Revision and hard problems", "practice"],
-    ["02:30", "03:00", "Phone time", "phone"],
-    ["03:00", "10:00", "Sleep", "sleep"]
-  ]),
-  thu: mk("thu", [
-    ["10:00", "10:30", "Wake up, water, light stretch", "care"],
-    ["10:30", "11:00", "Shower", "care"],
-    ["11:00", "13:30", "Weekly revision (Apna College + class notes, weak problems)", "practice"],
-    ["13:30", "14:00", "Break", "rest"],
-    ["14:00", "14:40", "Lunch", "meal"],
-    ["14:40", "18:00", "Free time, rest, hobbies", "rest"],
-    ["18:00", "21:30", "Outside / Friends / Family", "friends"],
-    ["21:30", "22:10", "Dinner", "meal"],
-    ["22:10", "23:30", "Mini project or Kaggle (light, optional)", "practice"],
-    ["23:30", "00:00", "Pack bag and plan for Friday", "extra"],
-    ["00:00", "00:30", "Phone time", "phone"],
-    ["00:30", "07:30", "Sleep", "sleep"]
+  sat: mk("sat", [
+    ["08:30", "09:00", "Wake up & light stretch", "care"],
+    ["09:00", "09:30", "Shower & breakfast", "care"],
+    ["09:30", "12:00", "Weekly revision & catch-up study", "study"],
+    ["12:00", "13:30", "Course projects, coding, or research", "practice"],
+    ["13:30", "14:30", "Lunch & rest", "meal"],
+    ["14:30", "17:00", "Assignments & extra skill learning", "assignment"],
+    ["17:00", "20:30", "Friends, family, or outdoor time", "friends"],
+    ["20:30", "21:30", "Dinner", "meal"],
+    ["21:30", "23:00", "Light review & organize week ahead", "study"],
+    ["23:00", "23:30", "Wind down / phone time", "phone"],
+    ["23:30", "07:30", "Sleep", "sleep"]
   ]),
   fri: mk("fri", [
-    ["07:30", "08:00", "Wake up, water, light stretch", "care"],
-    ["08:00", "08:30", "Shower", "care"],
-    ["08:30", "09:00", "Get ready / travel to class", "extra"],
-    ["09:00", "10:00", "Language class", "lang"],
-    ["10:00", "12:30", "Data Engineering class", "de"],
-    ["12:30", "13:10", "Lunch", "meal"],
-    ["13:10", "13:40", "Nap (Noon dip)", "rest"],
-    ["13:40", "14:30", "Break / Walk", "rest"],
-    ["14:30", "16:00", "Data Engineering class", "de"],
-    ["16:00", "17:00", "Language class", "lang"],
-    ["17:00", "18:00", "Extra (Travel back, relax)", "extra"],
-    ["18:00", "19:00", "Study 2 (light): Review today's class notes", "study"],
-    ["19:00", "21:30", "Outside / Friends / Family", "friends"],
-    ["21:30", "22:10", "Dinner", "meal"],
-    ["22:10", "23:10", "Extra (Relax, Others work)", "extra"],
-    ["23:10", "00:10", "DSA: Learn a topic and solve problems", "dsa"],
-    ["00:10", "01:00", "Revision and hard problems", "practice"],
-    ["01:00", "01:30", "Phone time", "phone"],
-    ["01:30", "08:30", "Sleep", "sleep"]
+    ["07:30", "08:30", "Wake up, shower & relaxed breakfast", "care"],
+    ["08:30", "12:30", "Personal time, rest & hobbies", "rest"],
+    ["12:30", "14:30", "Prayer / lunch & afternoon break", "meal"],
+    ["14:30", "16:30", "Nap / recharge", "rest"],
+    ["16:30", "20:30", "Family, friends & social time", "friends"],
+    ["20:30", "21:30", "Dinner", "meal"],
+    ["21:30", "23:00", "Light reading or optional project", "practice"],
+    ["23:00", "23:30", "Phone time & relax", "phone"],
+    ["23:30", "08:30", "Sleep", "sleep"]
   ])
 });
 
@@ -146,19 +90,17 @@ function createDefaultTpl() {
   const d = DEF();
   return {
     routines: {
-      r_sat: { id: "r_sat", name: "Saturday (Class Day)", rows: d.sat },
-      r_smw: { id: "r_smw", name: "Sun, Mon, Wed (Class Days)", rows: d.smw },
-      r_tue: { id: "r_tue", name: "Tuesday (Apna College)", rows: d.tue },
-      r_thu: { id: "r_thu", name: "Thursday (Light / Off Day)", rows: d.thu },
-      r_fri: { id: "r_fri", name: "Friday (Class Day)", rows: d.fri }
+      r_wk: { id: "r_wk", name: "Class Days (Sun–Thu)", rows: d.wk },
+      r_sat: { id: "r_sat", name: "Weekend / Project (Sat)", rows: d.sat },
+      r_fri: { id: "r_fri", name: "Off Day (Fri)", rows: d.fri }
     },
     map: {
       "6": "r_sat",
-      "0": "r_smw",
-      "1": "r_smw",
-      "2": "r_tue",
-      "3": "r_smw",
-      "4": "r_thu",
+      "0": "r_wk",
+      "1": "r_wk",
+      "2": "r_wk",
+      "3": "r_wk",
+      "4": "r_wk",
       "5": "r_fri"
     }
   };
@@ -310,10 +252,10 @@ function mutRows() {
   return S.days[sel];
 }
 
-if ((S.v || 0) < 4) {
+if ((S.v || 0) < 5) {
   freezePast();
   S.tpl = createDefaultTpl();
-  S.v = 4;
+  S.v = 5;
   save();
 }
 
@@ -434,8 +376,8 @@ function renderStats() {
       <div class="v">${h("practice")}</div>
     </div>
     <div class="card stat">
-      <div class="l">DSA</div>
-      <div class="v">${s.by.dsa ? '<span style="color:var(--ok)">✓ Done</span>' : '<span style="color:var(--mu); font-size:16px;">Pending</span>'}</div>
+      <div class="l">Classes</div>
+      <div class="v">${h("cls")}</div>
     </div>
     <div class="card stat">
       <div class="l">Streak</div>
@@ -559,7 +501,7 @@ function openGoalModal() {
     <div style="display:flex; flex-direction:column; gap:12px;">
       <label class="goal-field">
         <span>Goal Name</span>
-        <input type="text" id="goalTitleInput" placeholder="e.g. Complete AI/ML Learning Roadmap" value="${esc(initTitle)}" maxlength="120">
+        <input type="text" id="goalTitleInput" placeholder="e.g. Ace Semester Finals / Complete Project" value="${esc(initTitle)}" maxlength="120">
       </label>
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
         <label class="goal-field">
@@ -1279,11 +1221,11 @@ function updateTimerUI() {
   if (miniDisp) miniDisp.textContent = str;
 
   if (timerRunning) {
-    document.title = `(${str}) AI/ML Routine Tracker`;
+    document.title = `(${str}) Your Goal Tracker`;
   } else if ($("#timerBadge") && $("#timerBadge").textContent === "Paused") {
-    document.title = `(Paused ${str}) AI/ML Routine Tracker`;
+    document.title = `(Paused ${str}) Your Goal Tracker`;
   } else {
-    document.title = "AI/ML Routine Tracker";
+    document.title = "Your Goal Tracker";
   }
 }
 
@@ -1364,7 +1306,7 @@ function startTimer() {
         alertEl.classList.remove("hide");
         setTimeout(() => alertEl.classList.add("hide"), 6000);
       }
-      document.title = "(Done) AI/ML Routine Tracker";
+      document.title = "(Done) Your Goal Tracker";
     }
   }, 250);
 }
@@ -1562,7 +1504,7 @@ function renderWeeklyBreakdown() {
   const card = $("#weeklyBreakdownCard");
   if (!card) return;
 
-  const studyCatKeys = new Set(["study", "practice", "dsa"]);
+  const studyCatKeys = new Set(["study", "practice", "assignment", "cls"]);
   let totalStudyCompletedMins = 0;
   let totalStudyScheduledMins = 0;
   const catCompletedMins = {};
