@@ -1,6 +1,6 @@
 {
   "appId": "io.github.hrjamil.yourgoaltracker",
-  "appName": "Your Goal Tracker",
+  "appName": "Goal Tracker",
   "webDir": "www",
   "android": {
     "allowMixedContent": false,

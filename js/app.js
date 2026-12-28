@@ -1895,19 +1895,44 @@ function postToServiceWorker(msg) {
   }
 }
 
+function syncNativeDailyReminders() {
+  const bridge = getWidgetBridge();
+  if (!bridge || typeof bridge.scheduleDailyReminders !== "function") return;
+  try {
+    bridge.scheduleDailyReminders({ config: JSON.stringify(S.notif) }).catch(() => {});
+  } catch (e) {}
+}
+
 function scheduleSwTimerNotification(targetTimestamp) {
   if (!S.notif || !S.notif.enabled || !S.notif.timer) return;
+  const title = "Focus Timer Complete!";
+  const body = buildDynamicSummary("timer");
+  const bridge = getWidgetBridge();
+  if (bridge && typeof bridge.scheduleNativeTimerNotification === "function") {
+    bridge.scheduleNativeTimerNotification({
+      targetTimestamp,
+      title,
+      body,
+      sound: S.notif.sound,
+      vibrate: S.notif.vibrate
+    }).catch(() => {});
+    return;
+  }
   postToServiceWorker({
     type: "SCHEDULE_TIMER_NOTIFICATION",
     targetTimestamp,
-    title: "Focus Timer Complete!",
-    body: buildDynamicSummary("timer"),
+    title,
+    body,
     sound: S.notif.sound,
     vibrate: S.notif.vibrate
   });
 }
 
 function cancelSwTimerNotification() {
+  const bridge = getWidgetBridge();
+  if (bridge && typeof bridge.cancelNativeTimerNotification === "function") {
+    bridge.cancelNativeTimerNotification().catch(() => {});
+  }
   postToServiceWorker({ type: "CANCEL_TIMER_NOTIFICATION" });
 }
 
@@ -1945,6 +1970,18 @@ function dispatchNotification(payload, forceTest = false) {
   }
 
   showInAppToast(`${payload.title} — ${payload.body}`);
+
+  const bridge = getWidgetBridge();
+  if (bridge && typeof bridge.showNativeNotification === "function") {
+    bridge.showNativeNotification({
+      title: payload.title,
+      body: payload.body,
+      tag,
+      sound: payload.sound !== false,
+      vibrate: payload.vibrate !== false
+    }).catch(() => {});
+    return true;
+  }
 
   if (typeof Notification !== "undefined" && Notification.permission === "granted") {
     if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
@@ -2039,6 +2076,39 @@ function renderNotifModal() {
   const body = $("#notifModalBody");
   if (!body) return;
 
+  const bridge = getWidgetBridge();
+  const updatePermBar = (perm) => {
+    const permTextEl = $("#notifPermText");
+    const permWrap = $("#notifPermBar");
+    if (!permTextEl || !permWrap) return;
+    let permText = "Browser notifications supported";
+    let btnHtml = "";
+    if (perm === "granted") {
+      permText = "Permission: Granted";
+    } else if (perm === "denied") {
+      permText = "Permission: Blocked in system settings";
+    } else if (perm === "default") {
+      permText = "Permission: Not enabled yet";
+      btnHtml = `<button class="btn p" id="notifGrantBtn">Enable Permission</button>`;
+    } else {
+      permText = "In-app alerts active";
+    }
+    permTextEl.textContent = permText;
+    const oldBtn = $("#notifGrantBtn");
+    if (oldBtn) oldBtn.remove();
+    if (btnHtml) permWrap.insertAdjacentHTML("beforeend", btnHtml);
+    const grantBtn = $("#notifGrantBtn");
+    if (grantBtn) {
+      grantBtn.addEventListener("click", () => {
+        if (bridge && typeof bridge.requestNotificationPermission === "function") {
+          bridge.requestNotificationPermission().then(r => updatePermBar(r && r.status ? r.status : "default")).catch(() => {});
+        } else if (typeof Notification !== "undefined") {
+          Notification.requestPermission().then(() => renderNotifModal()).catch(() => {});
+        }
+      });
+    }
+  };
+
   const perm = typeof Notification !== "undefined" ? Notification.permission : "unsupported";
   let permText = "Browser notifications supported";
   let permBtn = "";
@@ -2056,8 +2126,8 @@ function renderNotifModal() {
   const n = S.notif;
   body.innerHTML = `
     <div class="notif-section">
-      <div class="notif-perm-bar">
-        <span class="notif-perm-text">${esc(permText)}</span>
+      <div class="notif-perm-bar" id="notifPermBar">
+        <span class="notif-perm-text" id="notifPermText">${esc(permText)}</span>
         ${permBtn}
       </div>
 
@@ -2159,20 +2229,26 @@ function renderNotifModal() {
     </div>
   `;
 
-  const grantBtn = $("#notifGrantBtn");
-  if (grantBtn && typeof Notification !== "undefined") {
-    grantBtn.addEventListener("click", () => {
-      Notification.requestPermission().then(() => renderNotifModal()).catch(() => {});
-    });
+  if (bridge && typeof bridge.getNotificationPermission === "function") {
+    bridge.getNotificationPermission().then(res => {
+      if (res && res.status) updatePermBar(res.status);
+    }).catch(() => {});
+  } else {
+    const grantBtn = $("#notifGrantBtn");
+    if (grantBtn && typeof Notification !== "undefined") {
+      grantBtn.addEventListener("click", () => {
+        Notification.requestPermission().then(() => renderNotifModal()).catch(() => {});
+      });
+    }
   }
 
   const bindChk = (sel, fn) => {
     const el = $(sel);
-    if (el) el.addEventListener("change", () => { fn(el.checked); save(); });
+    if (el) el.addEventListener("change", () => { fn(el.checked); save(); syncNativeDailyReminders(); });
   };
   const bindTime = (sel, obj) => {
     const el = $(sel);
-    if (el) el.addEventListener("change", () => { if (el.value) { obj.time = el.value; save(); } });
+    if (el) el.addEventListener("change", () => { if (el.value) { obj.time = el.value; save(); syncNativeDailyReminders(); } });
   };
 
   bindChk("#notifMasterChk", v => { S.notif.enabled = v; });
@@ -2200,7 +2276,9 @@ function renderNotifModal() {
           vibrate: S.notif.vibrate
         }, true);
       };
-      if (typeof Notification !== "undefined" && Notification.permission === "default") {
+      if (bridge && typeof bridge.requestNotificationPermission === "function") {
+        bridge.requestNotificationPermission().then(() => { renderNotifModal(); sendTest(); }).catch(sendTest);
+      } else if (typeof Notification !== "undefined" && Notification.permission === "default") {
         Notification.requestPermission().then(() => { renderNotifModal(); sendTest(); }).catch(sendTest);
       } else {
         sendTest();
@@ -2233,6 +2311,7 @@ function setupNotifications() {
   }
 
   checkDailyReminders();
+  syncNativeDailyReminders();
   setInterval(checkDailyReminders, 15000);
 
   if (typeof document !== "undefined") {

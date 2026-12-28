@@ -15,6 +15,7 @@ class BootReceiver : BroadcastReceiver() {
             action == Intent.ACTION_MY_PACKAGE_REPLACED
         ) {
             RoutineWidgetProvider.updateAllWidgets(context)
+            NotificationHelper.rescheduleDailyRemindersFromPrefs(context)
         }
     }
 }

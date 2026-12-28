@@ -49,6 +49,15 @@
                 android:resource="@xml/routine_widget_info" />
         </receiver>
 
+        <!-- Native Notification Alarm Receiver -->
+        <receiver
+            android:name=".NotificationAlarmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="io.github.hrjamil.yourgoaltracker.ACTION_FIRE_NOTIFICATION" />
+            </intent-filter>
+        </receiver>
+
         <!-- Reboot, Time, and Timezone Sync Receiver -->
         <receiver
             android:name=".BootReceiver"
