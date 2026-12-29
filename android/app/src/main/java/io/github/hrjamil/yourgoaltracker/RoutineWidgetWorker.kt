@@ -10,6 +10,7 @@ class RoutineWidgetWorker(
 ) : Worker(appContext, params) {
     override fun doWork(): Result {
         RoutineWidgetProvider.updateAllWidgets(applicationContext)
+        NotificationHelper.checkMissedDailyReminders(applicationContext)
         return Result.success()
     }
 }

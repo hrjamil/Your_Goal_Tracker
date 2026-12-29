@@ -1,8 +1,11 @@
 package io.github.hrjamil.yourgoaltracker
 
 import android.Manifest
+import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.core.view.WindowInsetsControllerCompat
 import com.getcapacitor.JSObject
 import com.getcapacitor.PermissionState
@@ -69,6 +72,8 @@ class WidgetBridgePlugin : Plugin() {
             else -> "default"
         }
         ret.put("status", status)
+        ret.put("exactAlarmAllowed", NotificationHelper.canScheduleExactAlarms(context))
+        ret.put("batteryOptimizationIgnored", NotificationHelper.isBatteryOptimizationIgnored(context))
         call.resolve(ret)
     }
 
@@ -99,6 +104,48 @@ class WidgetBridgePlugin : Plugin() {
     }
 
     @PluginMethod
+    fun openExactAlarmSettings(call: PluginCall) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                    data = Uri.parse("package:${context.packageName}")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+            } catch (_: Exception) {}
+        }
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun requestIgnoreBatteryOptimizations(call: PluginCall) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                    data = Uri.parse("package:${context.packageName}")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+            } catch (_: Exception) {
+                try {
+                    val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(fallback)
+                } catch (_: Exception) {}
+            }
+        }
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun getFiredNotifTags(call: PluginCall) {
+        val ret = JSObject()
+        ret.put("tagsJson", NotificationHelper.getFiredTagsJson(context))
+        call.resolve(ret)
+    }
+
+    @PluginMethod
     fun showNativeNotification(call: PluginCall) {
         val title = call.getString("title") ?: "Your Goal Tracker"
         val body = call.getString("body") ?: ""
@@ -106,9 +153,7 @@ class WidgetBridgePlugin : Plugin() {
         val sound = call.getBoolean("sound") ?: true
         val vibrate = call.getBoolean("vibrate") ?: true
 
-        if (tag.startsWith("timer-")) {
-            NotificationHelper.markTimerTagFired(context, tag)
-        }
+        NotificationHelper.markTagFired(context, tag)
         NotificationHelper.showNotification(context, title, body, tag, sound, vibrate)
         call.resolve()
     }

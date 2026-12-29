@@ -189,6 +189,18 @@ function loadState() {
     data.notifLog.sent = {};
   }
 
+  const defWidget = { preset: "navy", color: "#0F172A", opacity: 95 };
+  if (!data.widgetStyle || typeof data.widgetStyle !== "object") {
+    data.widgetStyle = defWidget;
+  } else {
+    if (typeof data.widgetStyle.preset !== "string") data.widgetStyle.preset = "navy";
+    if (typeof data.widgetStyle.color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(data.widgetStyle.color)) {
+      data.widgetStyle.color = "#0F172A";
+    }
+    const op = Number(data.widgetStyle.opacity);
+    data.widgetStyle.opacity = Number.isFinite(op) ? Math.max(0, Math.min(100, Math.round(op))) : 95;
+  }
+
   return data;
 }
 
@@ -1679,9 +1691,14 @@ function setupShortcuts() {
 
     // Escape closes modals/popovers or blurs active input
     if (ev.key === "Escape") {
+      const wModal = $("#widgetModal");
       const nModal = $("#notifModal");
       const gModal = $("#goalModal");
       const tPop = $("#timerPopover");
+      if (wModal && !wModal.classList.contains("hide")) {
+        closeWidgetModal();
+        return;
+      }
       if (nModal && !nModal.classList.contains("hide")) {
         closeNotifModal();
         return;
@@ -2077,6 +2094,34 @@ function renderNotifModal() {
   if (!body) return;
 
   const bridge = getWidgetBridge();
+  const updateDiagUI = (res) => {
+    const diagEl = $("#notifDiagWrap");
+    if (!diagEl || !res) return;
+    const exactOk = res.exactAlarmAllowed !== false;
+    const battOk = res.batteryOptimizationIgnored !== false;
+    let html = "";
+    if (!exactOk) {
+      html += `<div class="notif-perm-bar" style="margin-top:6px;">
+        <span class="notif-perm-text">Exact Alarms: Restricted (may delay background alerts)</span>
+        <button class="btn" id="notifExactBtn">Allow Exact Alarms</button>
+      </div>`;
+    }
+    if (!battOk) {
+      html += `<div class="notif-perm-bar" style="margin-top:6px;">
+        <span class="notif-perm-text">Battery Optimization: Active (may sleep alarms)</span>
+        <button class="btn" id="notifBattBtn">Unrestrict Battery</button>
+      </div>`;
+    }
+    diagEl.innerHTML = html;
+    const exactBtn = $("#notifExactBtn");
+    if (exactBtn && bridge && bridge.openExactAlarmSettings) {
+      exactBtn.addEventListener("click", () => bridge.openExactAlarmSettings().catch(() => {}));
+    }
+    const battBtn = $("#notifBattBtn");
+    if (battBtn && bridge && bridge.requestIgnoreBatteryOptimizations) {
+      battBtn.addEventListener("click", () => bridge.requestIgnoreBatteryOptimizations().catch(() => {}));
+    }
+  };
   const updatePermBar = (perm) => {
     const permTextEl = $("#notifPermText");
     const permWrap = $("#notifPermBar");
@@ -2130,6 +2175,7 @@ function renderNotifModal() {
         <span class="notif-perm-text" id="notifPermText">${esc(permText)}</span>
         ${permBtn}
       </div>
+      <div id="notifDiagWrap"></div>
 
       <div class="notif-row">
         <div class="notif-row-left">
@@ -2232,6 +2278,7 @@ function renderNotifModal() {
   if (bridge && typeof bridge.getNotificationPermission === "function") {
     bridge.getNotificationPermission().then(res => {
       if (res && res.status) updatePermBar(res.status);
+      updateDiagUI(res);
     }).catch(() => {});
   } else {
     const grantBtn = $("#notifGrantBtn");
@@ -2298,6 +2345,21 @@ function closeNotifModal() {
   if (modal) modal.classList.add("hide");
 }
 
+function syncFiredTagsFromNative() {
+  const bridge = getWidgetBridge();
+  if (!bridge || typeof bridge.getFiredNotifTags !== "function") return Promise.resolve();
+  return bridge.getFiredNotifTags().then(res => {
+    if (!res || !res.tagsJson) return;
+    const obj = JSON.parse(res.tagsJson);
+    if (obj && typeof obj === "object") {
+      Object.keys(obj).forEach(k => {
+        if (obj[k]) S.notifLog.sent[k] = true;
+      });
+      save();
+    }
+  }).catch(() => {});
+}
+
 function setupNotifications() {
   const btn = $("#notifBtn");
   const closeBtn = $("#notifModalCloseBtn");
@@ -2310,9 +2372,13 @@ function setupNotifications() {
     });
   }
 
-  checkDailyReminders();
-  syncNativeDailyReminders();
-  setInterval(checkDailyReminders, 15000);
+  syncFiredTagsFromNative().then(() => {
+    checkDailyReminders();
+    syncNativeDailyReminders();
+  });
+  setInterval(() => {
+    syncFiredTagsFromNative().then(checkDailyReminders);
+  }, 15000);
 
   if (typeof document !== "undefined") {
     document.addEventListener("visibilitychange", () => {
@@ -2322,11 +2388,218 @@ function setupNotifications() {
           updateTimerUI();
           finishTimerSession();
         }
-        checkDailyReminders();
+        syncFiredTagsFromNative().then(checkDailyReminders);
       }
     });
   }
-  window.addEventListener("focus", checkDailyReminders);
+  window.addEventListener("focus", () => {
+    syncFiredTagsFromNative().then(checkDailyReminders);
+  });
+}
+
+// ==========================================
+// WIDGET CUSTOMIZATION (Background & Opacity Only)
+// ==========================================
+const WIDGET_PRESETS = [
+  { id: "navy", label: "Dark Navy", color: "#0F172A", defaultOpacity: 95 },
+  { id: "glass", label: "Glass", color: "#FFFFFF", defaultOpacity: 15 },
+  { id: "frosted", label: "Frosted", color: "#1E293B", defaultOpacity: 55 },
+  { id: "black", label: "Black", color: "#000000", defaultOpacity: 95 },
+  { id: "cream", label: "Light Cream", color: "#FDF8E8", defaultOpacity: 95 },
+  { id: "custom", label: "Custom", color: "#4F46E5", defaultOpacity: 85 }
+];
+
+function isLightWidgetPreview(hex, preset, opacity) {
+  if (preset === "cream") return true;
+  if (preset === "navy" || preset === "black" || preset === "frosted") return false;
+  if (preset === "glass") return opacity >= 55;
+  if (opacity < 35) return false;
+  const c = hex.replace("#", "");
+  if (c.length !== 6) return false;
+  const r = parseInt(c.slice(0, 2), 16) / 255;
+  const g = parseInt(c.slice(2, 4), 16) / 255;
+  const b = parseInt(c.slice(4, 6), 16) / 255;
+  return (0.2126 * r + 0.7152 * g + 0.0722 * b) > 0.55;
+}
+
+function hexToRgba(hex, opacityPct) {
+  const c = (hex || "#0F172A").replace("#", "");
+  const r = parseInt(c.slice(0, 2), 16) || 0;
+  const g = parseInt(c.slice(2, 4), 16) || 0;
+  const b = parseInt(c.slice(4, 6), 16) || 0;
+  return `rgba(${r}, ${g}, ${b}, ${(Math.max(0, Math.min(100, opacityPct)) / 100).toFixed(2)})`;
+}
+
+function renderWidgetModal() {
+  const body = $("#widgetModalBody");
+  if (!body) return;
+  const ws = S.widgetStyle || { preset: "navy", color: "#0F172A", opacity: 95 };
+  const activePreset = WIDGET_PRESETS.find(p => p.id === ws.preset);
+  const effectiveHex = (ws.preset !== "custom" && activePreset) ? activePreset.color : ws.color;
+  const isLight = isLightWidgetPreview(effectiveHex, ws.preset, ws.opacity);
+
+  const primary = isLight ? "#0F172A" : "#F8FAFC";
+  const muted = isLight ? "#475569" : "#CBD5E1";
+  const borderCol = isLight ? "#94A3B8" : "#475569";
+  const okCol = isLight ? "#059669" : "#34D399";
+  const accentCol = isLight ? "#4F46E5" : "#818CF8";
+
+  const curToday = getToday();
+  const s = stats(curToday);
+  const nowD = new Date();
+  const active = rowsFor(curToday).find(r => checkIsNow(r.s, r.e, nowD.getHours() * 60 + nowD.getMinutes()));
+  const goalTxt = S.goal ? `Goal: ${S.goal.title}` : "Tap to set a goal";
+  const goalDays = S.goal ? `${diffDaysYmd(curToday, S.goal.targetDate)}d left` : "--";
+
+  body.innerHTML = `
+    <div class="notif-section">
+      <div class="wprev-stage">
+        <div class="wprev-card">
+          <div class="wprev-bg" id="wprevBg" style="background:${hexToRgba(effectiveHex, ws.opacity)};"></div>
+          <div class="wprev-border" id="wprevBorder" style="border-color:${borderCol};"></div>
+          <div class="wprev-content">
+            <div class="wprev-head">
+              <div class="wprev-head-left">
+                <img src="assets/icon-192.png" alt="">
+                <div>
+                  <div style="font-size:12.5px;font-weight:800;color:${primary};" data-wprev-primary>Your Goal Tracker</div>
+                  <div style="font-size:10px;color:${muted};" data-wprev-muted>${s.done}/${s.total} tasks today</div>
+                </div>
+              </div>
+              <span style="font-size:11px;font-weight:800;padding:2px 8px;border-radius:999px;background:rgba(16,185,129,0.22);color:${okCol};">${s.pct}%</span>
+            </div>
+            <div class="wprev-bar"><div class="wprev-bar-fill" style="width:${s.pct}%;"></div></div>
+            <div class="wprev-surface ${isLight ? "light" : ""}" id="wprevTaskSurf">
+              <div style="font-size:9.5px;font-weight:800;color:${okCol};">${active ? "ACTIVE NOW" : "FREE TIME"}</div>
+              <div style="font-size:13px;font-weight:800;color:${primary};" data-wprev-primary>${esc(active ? active.a : "No Active Task")}</div>
+              <div style="font-size:11px;color:${muted};" data-wprev-muted>${active ? `${f12(active.s)} – ${f12(active.e)}` : "No scheduled activity"}</div>
+            </div>
+            <div class="wprev-surface ${isLight ? "light" : ""}" id="wprevGoalSurf" style="display:flex;justify-content:space-between;align-items:center;">
+              <span style="font-size:11.5px;font-weight:700;color:${primary};" data-wprev-primary>${esc(goalTxt)}</span>
+              <span style="font-size:11.5px;font-weight:800;color:${accentCol};">${esc(goalDays)}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div style="font-size:12px;font-weight:700;">Background Preset</div>
+      <div class="widget-presets-grid" id="widgetPresetsGrid">
+        ${WIDGET_PRESETS.map(p => {
+          const swatchCol = p.id === "custom" ? ws.color : p.color;
+          return `<button class="widget-preset-btn ${ws.preset === p.id ? "on" : ""}" data-wpreset="${p.id}">
+            <span class="widget-swatch" style="background:${swatchCol};"></span>
+            <span>${p.label}</span>
+          </button>`;
+        }).join("")}
+      </div>
+
+      <div class="notif-row ${ws.preset === "custom" ? "" : "hide"}" id="widgetCustomColorRow">
+        <div class="notif-row-left">
+          <span class="notif-label">Custom Color</span>
+          <span class="notif-sub" id="widgetHexLbl">${esc(ws.color.toUpperCase())}</span>
+        </div>
+        <input type="color" id="widgetColorInput" value="${esc(ws.color)}" style="width:46px;height:32px;padding:2px;border-radius:8px;cursor:pointer;">
+      </div>
+
+      <div class="notif-row">
+        <div class="notif-row-left">
+          <span class="notif-label">Background Opacity</span>
+          <span class="notif-sub">Affects background only; text &amp; borders stay 100% opaque</span>
+        </div>
+        <div class="notif-row-right">
+          <input type="range" id="widgetOpacitySlider" min="0" max="100" value="${ws.opacity}" style="width:110px;">
+          <strong id="widgetOpacityVal" style="font-size:12.5px;min-width:36px;text-align:right;">${ws.opacity}%</strong>
+        </div>
+      </div>
+
+      <div class="notif-actions">
+        <button class="btn p" id="widgetSaveApplyBtn" style="flex:1;">Save &amp; Update Widget</button>
+      </div>
+    </div>
+  `;
+
+  const grid = $("#widgetPresetsGrid");
+  if (grid) {
+    grid.addEventListener("click", ev => {
+      const btn = ev.target.closest("[data-wpreset]");
+      if (!btn) return;
+      const pid = btn.dataset.wpreset;
+      const found = WIDGET_PRESETS.find(x => x.id === pid);
+      S.widgetStyle.preset = pid;
+      if (found && pid !== "custom") {
+        S.widgetStyle.color = found.color;
+        S.widgetStyle.opacity = found.defaultOpacity;
+      }
+      save();
+      renderWidgetModal();
+      syncNativeWidget();
+    });
+  }
+
+  const colorInp = $("#widgetColorInput");
+  if (colorInp) {
+    colorInp.addEventListener("input", () => {
+      S.widgetStyle.preset = "custom";
+      S.widgetStyle.color = colorInp.value;
+      const hexLbl = $("#widgetHexLbl");
+      if (hexLbl) hexLbl.textContent = colorInp.value.toUpperCase();
+      const bg = $("#wprevBg");
+      if (bg) bg.style.background = hexToRgba(S.widgetStyle.color, S.widgetStyle.opacity);
+      save();
+      syncNativeWidget();
+    });
+  }
+
+  const slider = $("#widgetOpacitySlider");
+  if (slider) {
+    slider.addEventListener("input", () => {
+      S.widgetStyle.opacity = Math.max(0, Math.min(100, parseInt(slider.value, 10) || 0));
+      const valEl = $("#widgetOpacityVal");
+      if (valEl) valEl.textContent = S.widgetStyle.opacity + "%";
+      const bg = $("#wprevBg");
+      if (bg) {
+        const p = WIDGET_PRESETS.find(x => x.id === S.widgetStyle.preset);
+        const hex = (S.widgetStyle.preset !== "custom" && p) ? p.color : S.widgetStyle.color;
+        bg.style.background = hexToRgba(hex, S.widgetStyle.opacity);
+      }
+      save();
+      syncNativeWidget();
+    });
+  }
+
+  const saveBtn = $("#widgetSaveApplyBtn");
+  if (saveBtn) {
+    saveBtn.addEventListener("click", () => {
+      save();
+      syncNativeWidget();
+      showInAppToast("Widget appearance saved & updated!");
+      closeWidgetModal();
+    });
+  }
+}
+
+function openWidgetModal() {
+  renderWidgetModal();
+  const modal = $("#widgetModal");
+  if (modal) modal.classList.remove("hide");
+}
+
+function closeWidgetModal() {
+  const modal = $("#widgetModal");
+  if (modal) modal.classList.add("hide");
+}
+
+function setupWidgetCustomizer() {
+  const btn = $("#widgetBtn");
+  const closeBtn = $("#widgetModalCloseBtn");
+  const modal = $("#widgetModal");
+  if (btn) btn.addEventListener("click", openWidgetModal);
+  if (closeBtn) closeBtn.addEventListener("click", closeWidgetModal);
+  if (modal) {
+    modal.addEventListener("click", ev => {
+      if (ev.target === modal) closeWidgetModal();
+    });
+  }
 }
 
 // ==========================================
@@ -2352,7 +2625,8 @@ function syncNativeWidget() {
       days: S.days,
       logs: S.logs,
       goal: S.goal,
-      theme
+      theme,
+      widgetStyle: S.widgetStyle
     });
     bridge.syncWidgetData({ payload, theme }).catch(() => {});
   } catch (e) {}
@@ -2388,6 +2662,7 @@ function handleWidgetLaunchSection() {
 setupTimer();
 setupShortcuts();
 setupNotifications();
+setupWidgetCustomizer();
 renderAll();
 handleWidgetLaunchSection();
 if (typeof document !== "undefined") {

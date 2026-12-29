@@ -11,22 +11,28 @@ import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.media.RingtoneManager
 import android.os.Build
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import kotlin.random.Random
 
 object NotificationHelper {
     private const val PREFS_NOTIF = "your_goal_tracker_notif"
     private const val KEY_CONFIG_JSON = "notif_config_json"
-    private const val KEY_LAST_TIMER_TAG = "last_timer_tag"
+    private const val KEY_PENDING_TIMER = "pending_timer_json"
+    private const val KEY_FIRED_TAGS = "fired_tags_json"
 
     private const val CHANNEL_SOUND = "goal_tracker_alerts_sound"
     private const val CHANNEL_SILENT = "goal_tracker_alerts_silent"
 
     private const val REQ_TIMER = 5001
+    private const val REQ_TIMER_SHOW = 5002
     private const val REQ_MORNING = 5011
     private const val REQ_STUDY = 5012
     private const val REQ_PROGRESS = 5013
@@ -51,6 +57,24 @@ object NotificationHelper {
             true
         }
         return osGranted && NotificationManagerCompat.from(context).areNotificationsEnabled()
+    }
+
+    fun canScheduleExactAlarms(context: Context): Boolean {
+        val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return false
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            am.canScheduleExactAlarms()
+        } else {
+            true
+        }
+    }
+
+    fun isBatteryOptimizationIgnored(context: Context): Boolean {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            pm.isIgnoringBatteryOptimizations(context.packageName)
+        } else {
+            true
+        }
     }
 
     fun ensureChannels(context: Context) {
@@ -114,6 +138,7 @@ object NotificationHelper {
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setAutoCancel(true)
             .setContentIntent(contentIntent)
 
@@ -144,6 +169,29 @@ object NotificationHelper {
         sound: Boolean,
         vibrate: Boolean
     ) {
+        val obj = JSONObject().apply {
+            put("targetTimestamp", targetTimestamp)
+            put("title", title)
+            put("body", body)
+            put("sound", sound)
+            put("vibrate", vibrate)
+        }
+        context.getSharedPreferences(PREFS_NOTIF, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_PENDING_TIMER, obj.toString())
+            .apply()
+
+        scheduleTimerInternal(context, targetTimestamp, title, body, sound, vibrate)
+    }
+
+    private fun scheduleTimerInternal(
+        context: Context,
+        targetTimestamp: Long,
+        title: String,
+        body: String,
+        sound: Boolean,
+        vibrate: Boolean
+    ) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val tag = "timer-$targetTimestamp"
         val intent = Intent(context, NotificationAlarmReceiver::class.java).apply {
@@ -161,10 +209,36 @@ object NotificationHelper {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        scheduleAlarm(alarmManager, targetTimestamp, pi)
+
+        val showIntent = PendingIntent.getActivity(
+            context,
+            REQ_TIMER_SHOW,
+            Intent(context, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        // Use setAlarmClock when permitted so Samsung One UI / Doze never delays the Focus Timer
+        try {
+            if (canScheduleExactAlarms(context)) {
+                val info = AlarmManager.AlarmClockInfo(targetTimestamp, showIntent)
+                alarmManager.setAlarmClock(info, pi)
+            } else {
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, targetTimestamp, pi)
+            }
+        } catch (_: SecurityException) {
+            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, targetTimestamp, pi)
+        }
+    }
+
+    fun clearPendingTimer(context: Context) {
+        context.getSharedPreferences(PREFS_NOTIF, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_PENDING_TIMER)
+            .apply()
     }
 
     fun cancelTimer(context: Context) {
+        clearPendingTimer(context)
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val intent = Intent(context, NotificationAlarmReceiver::class.java).apply {
             action = NotificationAlarmReceiver.ACTION_FIRE_NOTIFICATION
@@ -179,6 +253,28 @@ object NotificationHelper {
             alarmManager.cancel(pi)
             pi.cancel()
         }
+    }
+
+    fun reschedulePendingTimerIfAny(context: Context) {
+        val raw = context.getSharedPreferences(PREFS_NOTIF, Context.MODE_PRIVATE)
+            .getString(KEY_PENDING_TIMER, null) ?: return
+        try {
+            val obj = JSONObject(raw)
+            val targetTs = obj.optLong("targetTimestamp", 0L)
+            val title = obj.optString("title", "Focus Timer Complete!")
+            val body = obj.optString("body", "Your focus session has finished.")
+            val sound = obj.optBoolean("sound", true)
+            val vibrate = obj.optBoolean("vibrate", true)
+            val tag = "timer-$targetTs"
+            if (targetTs <= System.currentTimeMillis()) {
+                if (markTagFired(context, tag)) {
+                    showNotification(context, title, body, tag, sound, vibrate)
+                }
+                clearPendingTimer(context)
+            } else {
+                scheduleTimerInternal(context, targetTs, title, body, sound, vibrate)
+            }
+        } catch (_: Exception) {}
     }
 
     fun saveAndScheduleDailyReminders(context: Context, configJson: String?) {
@@ -201,6 +297,45 @@ object NotificationHelper {
             scheduleDailySlot(context, "morning", REQ_MORNING, enabled, cfg.optJSONObject("morning"), sound, vibrate)
             scheduleDailySlot(context, "study", REQ_STUDY, enabled, cfg.optJSONObject("study"), sound, vibrate)
             scheduleDailySlot(context, "progress", REQ_PROGRESS, enabled, cfg.optJSONObject("progress"), sound, vibrate)
+        } catch (_: Exception) {}
+    }
+
+    fun checkMissedDailyReminders(context: Context) {
+        val prefs = context.getSharedPreferences(PREFS_NOTIF, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_CONFIG_JSON, null) ?: return
+        try {
+            val cfg = JSONObject(raw)
+            if (!cfg.optBoolean("enabled", true)) return
+            val sound = cfg.optBoolean("sound", true)
+            val vibrate = cfg.optBoolean("vibrate", true)
+            val createdAt = cfg.optLong("createdAt", 0L)
+
+            val now = Calendar.getInstance()
+            val nowMin = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
+            val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+
+            listOf("morning", "study", "progress").forEach { kind ->
+                val slotObj = cfg.optJSONObject(kind) ?: return@forEach
+                if (!slotObj.optBoolean("enabled", true)) return@forEach
+                val parts = slotObj.optString("time", "08:00").split(":")
+                val hh = parts.getOrNull(0)?.toIntOrNull() ?: 8
+                val mm = parts.getOrNull(1)?.toIntOrNull() ?: 0
+                val targetMin = hh * 60 + mm
+                val scheduledCal = (now.clone() as Calendar).apply {
+                    set(Calendar.HOUR_OF_DAY, hh)
+                    set(Calendar.MINUTE, mm)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }
+                if (createdAt > scheduledCal.timeInMillis) return@forEach
+                if (nowMin >= targetMin) {
+                    val tag = "${kind}_${today}"
+                    if (markTagFired(context, tag)) {
+                        val (title, body) = buildDynamicDailyContent(context, kind)
+                        showNotification(context, title, body, tag, sound, vibrate)
+                    }
+                }
+            }
         } catch (_: Exception) {}
     }
 
@@ -276,11 +411,29 @@ object NotificationHelper {
         }
     }
 
-    fun markTimerTagFired(context: Context, tag: String): Boolean {
+    @Synchronized
+    fun markTagFired(context: Context, tag: String): Boolean {
         val prefs = context.getSharedPreferences(PREFS_NOTIF, Context.MODE_PRIVATE)
-        if (prefs.getString(KEY_LAST_TIMER_TAG, null) == tag) return false
-        prefs.edit().putString(KEY_LAST_TIMER_TAG, tag).apply()
+        val obj = try {
+            JSONObject(prefs.getString(KEY_FIRED_TAGS, "{}") ?: "{}")
+        } catch (_: Exception) {
+            JSONObject()
+        }
+        if (obj.optBoolean(tag, false)) return false
+        obj.put(tag, true)
+
+        // Prune to max 60 recent entries
+        val keys = obj.keys().asSequence().toList()
+        if (keys.size > 60) {
+            keys.take(keys.size - 60).forEach { obj.remove(it) }
+        }
+        prefs.edit().putString(KEY_FIRED_TAGS, obj.toString()).apply()
         return true
+    }
+
+    fun getFiredTagsJson(context: Context): String {
+        return context.getSharedPreferences(PREFS_NOTIF, Context.MODE_PRIVATE)
+            .getString(KEY_FIRED_TAGS, "{}") ?: "{}"
     }
 
     private fun scheduleAlarm(alarmManager: AlarmManager, triggerAtMillis: Long, pi: PendingIntent) {
@@ -292,7 +445,7 @@ object NotificationHelper {
                     alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pi)
                 }
             } else {
-                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pi)
+                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pi)
             }
         } catch (_: SecurityException) {
             alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pi)

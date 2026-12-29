@@ -6,9 +6,15 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
 import android.os.Bundle
 import android.view.View
 import android.widget.RemoteViews
+import kotlin.math.roundToInt
 
 class RoutineWidgetProvider : AppWidgetProvider() {
 
@@ -79,6 +85,53 @@ class RoutineWidgetProvider : AppWidgetProvider() {
             )
         }
 
+        private fun resolvePresetColor(style: WidgetStyle): Int {
+            val hex = when (style.preset) {
+                "navy" -> "#0F172A"
+                "glass" -> "#FFFFFF"
+                "frosted" -> "#1E293B"
+                "black" -> "#000000"
+                "cream" -> "#FDF8E8"
+                else -> style.colorHex
+            }
+            return try {
+                Color.parseColor(hex)
+            } catch (_: Exception) {
+                Color.parseColor("#0F172A")
+            }
+        }
+
+        private fun isLightForegroundNeeded(rgbColor: Int, style: WidgetStyle): Boolean {
+            if (style.preset == "cream") return true
+            if (style.preset == "navy" || style.preset == "black" || style.preset == "frosted") return false
+            if (style.preset == "glass") return style.opacityPct >= 55
+            if (style.opacityPct < 35) return false
+            val r = Color.red(rgbColor) / 255.0
+            val g = Color.green(rgbColor) / 255.0
+            val b = Color.blue(rgbColor) / 255.0
+            val lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+            return lum > 0.55
+        }
+
+        private fun createRoundedBgBitmap(context: Context, rgbColor: Int, opacityPct: Int, isLarge: Boolean): Bitmap {
+            val density = context.resources.displayMetrics.density
+            val width = 480
+            val height = if (isLarge) 320 else 140
+            val radiusPx = 22f * density * (width / (320f * density))
+
+            val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            val alpha = ((opacityPct.coerceIn(0, 100) / 100f) * 255f).roundToInt().coerceIn(0, 255)
+            val fillColor = Color.argb(alpha, Color.red(rgbColor), Color.green(rgbColor), Color.blue(rgbColor))
+
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL
+                color = fillColor
+            }
+            canvas.drawRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat()), radiusPx, radiusPx, paint)
+            return bmp
+        }
+
         private fun updateSingleWidget(
             context: Context,
             manager: AppWidgetManager,
@@ -102,6 +155,23 @@ class RoutineWidgetProvider : AppWidgetProvider() {
             val views = RemoteViews(context.packageName, R.layout.widget_routine_compact)
             val active = s.activeTask
 
+            val rgb = resolvePresetColor(s.widgetStyle)
+            val bgBmp = createRoundedBgBitmap(context, rgb, s.widgetStyle.opacityPct, false)
+            views.setImageViewBitmap(R.id.widget_bg_image, bgBmp)
+
+            val useDarkText = isLightForegroundNeeded(rgb, s.widgetStyle)
+            val primaryText = if (useDarkText) 0xFF0F172A.toInt() else 0xFFF8FAFC.toInt()
+            val mutedText = if (useDarkText) 0xFF475569.toInt() else 0xFFCBD5E1.toInt()
+            val accentText = if (useDarkText) 0xFF4F46E5.toInt() else 0xFF818CF8.toInt()
+            val okText = if (useDarkText) 0xFF059669.toInt() else 0xFF34D399.toInt()
+            val borderRes = if (useDarkText) R.drawable.widget_border_light else R.drawable.widget_border_dark
+
+            views.setImageViewResource(R.id.widget_border_overlay, borderRes)
+            views.setTextColor(R.id.widget_task_title, primaryText)
+            views.setTextColor(R.id.widget_task_meta, mutedText)
+            views.setTextColor(R.id.widget_pct_badge, okText)
+            views.setTextColor(R.id.widget_goal_compact, accentText)
+
             views.setTextViewText(R.id.widget_task_title, active?.title ?: "No Active Task")
             views.setTextViewText(
                 R.id.widget_task_meta,
@@ -118,6 +188,33 @@ class RoutineWidgetProvider : AppWidgetProvider() {
         private fun buildLargeViews(context: Context, s: WidgetSnapshot): RemoteViews {
             val views = RemoteViews(context.packageName, R.layout.widget_routine_large)
             val active = s.activeTask
+
+            val rgb = resolvePresetColor(s.widgetStyle)
+            val bgBmp = createRoundedBgBitmap(context, rgb, s.widgetStyle.opacityPct, true)
+            views.setImageViewBitmap(R.id.widget_bg_image, bgBmp)
+
+            val useDarkText = isLightForegroundNeeded(rgb, s.widgetStyle)
+            val primaryText = if (useDarkText) 0xFF0F172A.toInt() else 0xFFF8FAFC.toInt()
+            val mutedText = if (useDarkText) 0xFF475569.toInt() else 0xFFCBD5E1.toInt()
+            val accentText = if (useDarkText) 0xFF4F46E5.toInt() else 0xFF818CF8.toInt()
+            val okText = if (useDarkText) 0xFF059669.toInt() else 0xFF34D399.toInt()
+            val borderRes = if (useDarkText) R.drawable.widget_border_light else R.drawable.widget_border_dark
+            val surfaceRes = if (useDarkText) R.drawable.widget_surface_light else R.drawable.widget_surface_dark
+
+            views.setImageViewResource(R.id.widget_border_overlay, borderRes)
+            views.setInt(R.id.widget_task_block, "setBackgroundResource", surfaceRes)
+            views.setInt(R.id.widget_goal_block, "setBackgroundResource", surfaceRes)
+
+            views.setTextColor(R.id.widget_app_title, primaryText)
+            views.setTextColor(R.id.widget_tasks_count, mutedText)
+            views.setTextColor(R.id.widget_pct_badge, okText)
+            views.setTextColor(R.id.widget_status_pill, okText)
+            views.setTextColor(R.id.widget_rem_time, okText)
+            views.setTextColor(R.id.widget_task_title, primaryText)
+            views.setTextColor(R.id.widget_task_meta, mutedText)
+            views.setTextColor(R.id.widget_next_task, mutedText)
+            views.setTextColor(R.id.widget_goal_name, primaryText)
+            views.setTextColor(R.id.widget_goal_days, accentText)
 
             views.setTextViewText(R.id.widget_tasks_count, "${s.doneCount}/${s.totalCount} tasks today")
             views.setTextViewText(R.id.widget_pct_badge, "${s.completionPct}%")

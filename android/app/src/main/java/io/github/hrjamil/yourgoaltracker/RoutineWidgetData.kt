@@ -17,6 +17,12 @@ data class WidgetTask(
     val category: String
 )
 
+data class WidgetStyle(
+    val preset: String,
+    val colorHex: String,
+    val opacityPct: Int
+)
+
 data class WidgetSnapshot(
     val activeTask: WidgetTask?,
     val nextTask: WidgetTask?,
@@ -29,6 +35,7 @@ data class WidgetSnapshot(
     val totalCount: Int,
     val completionPct: Int,
     val theme: String,
+    val widgetStyle: WidgetStyle,
     val nextBoundaryMillis: Long
 )
 
@@ -57,11 +64,20 @@ object RoutineWidgetData {
         var goalTitle = ""
         var goalTargetDate = ""
         var theme = "system"
+        var widgetStyle = WidgetStyle("navy", "#0F172A", 95)
 
         if (!raw.isNullOrBlank()) {
             try {
                 val root = JSONObject(raw)
                 theme = root.optString("theme", "system")
+
+                val styleObj = root.optJSONObject("widgetStyle")
+                if (styleObj != null) {
+                    val preset = styleObj.optString("preset", "navy")
+                    val colorHex = styleObj.optString("color", "#0F172A")
+                    val opacity = styleObj.optInt("opacity", 95).coerceIn(0, 100)
+                    widgetStyle = WidgetStyle(preset, colorHex, opacity)
+                }
 
                 // Goal
                 val goalObj = root.optJSONObject("goal")
@@ -152,6 +168,7 @@ object RoutineWidgetData {
             totalCount = totalCount,
             completionPct = pct,
             theme = theme,
+            widgetStyle = widgetStyle,
             nextBoundaryMillis = nextBoundary
         )
     }
